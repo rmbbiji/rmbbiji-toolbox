@@ -9,7 +9,7 @@
 | `.vimrc` | 精简版 Vim 终端编辑配置，只保留 15 条常用配置：UTF-8 编码、文件类型缩进、语法高亮、行号、鼠标、退格、缩进和搜索增强。 |
 | `Crypto.list` | 加密货币和交易相关站点的代理/分流规则列表，包含 futu、Binance、Bybit、Gate、HTX、Hyperliquid、KuCoin、MEXC、OKX、MetaMask、WalletConnect、Web3 等域名关键字、域名后缀、IP-CIDR 和 IP-ASN 规则。适合放进支持 `DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-ASN` 规则格式的代理工具中使用。 |
 | `setup_zsh_tools_debian.sh` | Debian / Ubuntu 环境下一次安装 zsh、oh-my-zsh、Starship、`eza`、`bat`、`fd-find`、`fzf`、`zoxide` 和 Nerd Font，并安装/更新 `zsh-autosuggestions`、`zsh-syntax-highlighting`。脚本会备份已有 `.zshrc` 和 Starship 配置，写入 Catppuccin Powerline 双行提示符，以及 `ls` / `ll` / `la` / `tree` / `cat` / `v` / `fd` / `zoxide` 相关配置，其中 `cat` 会直接映射到 `bat`，并为 `bat` 设置兼容较旧 Debian 版本的默认主题，然后尝试切换当前用户默认 shell 为 zsh。`fzf` 使用官方 git 安装脚本，自动启用 zsh 的补全和快捷键。 |
-| `install_rmbbiji_github_rsa_key.sh` | 在远程服务器上拉取 `https://github.com/rmbbiji.keys`，只提取其中的 `ssh-rsa` 公钥，并写入当前用户的 `~/.ssh/authorized_keys`。重复执行不会重复追加。适合先给服务器配置 `rmbbiji` 的登录公钥。 |
+| `install_rmbbiji_github_rsa_key.sh` | 在远程服务器上拉取 `https://github.com/rmbbiji.keys`，提取其中的 `ssh-rsa` 公钥（没有则退回 ed25519/ecdsa）写入当前用户的 `~/.ssh/authorized_keys`，重复执行不会重复追加。**同时检查并修正 sshd 的 `PubkeyAuthentication`**：若被设为 `no`（云镜像或加固脚本常见），会定位真正生效的配置文件（`sshd_config.d/*.conf` 覆盖项优先，否则主配置）、备份后改为 `yes`、用 `sshd -t` 校验语法（失败自动回滚）并 reload。可选 `DISABLE_PASSWORD_AUTH=1` 一并关闭密码登录。适合新服务器一步到位配好免密登录。 |
 | `setup_gitee_key.sh` | 在远程服务器上配好 Gitee 的 SSH 密钥：按需生成 ed25519 密钥（已存在则跳过，不会覆盖），把 `~/.ssh/config` 整理成正确的 `Host gitee.com` / `Host ssh.gitee.com` 两段（会先备份、并与 `Host rmbbiji` 之类的自定义别名区分开），然后打印公钥并跑一次真实的 `git ls-remote` 验证。可重复执行，结果幂等。用于解决「密钥配了、公钥也传了，但更新脚本仍报无法访问 Gitee」这类问题。 |
 | `update_short_cuts.sh` | 更新 `short_cuts` 仓库。脚本会先删除当前目录下已有的 `short_cuts` 目录，然后通过 SSH 克隆 `git@rmbbiji:rain-strom/short_cuts.git`，给 `short_cuts/expand/get_running_python.sh` 添加执行权限并按需安装依赖（仅当 `requirements.txt` 变化，见下文），最后停止并重启 `/root/short_cuts/web/server.py`（端口 `4188`）。运行前需要确认当前目录正确，并且本机已配置好对应 SSH 权限和 `rmbbiji` Git 主机别名。 |
 | `update_short_cuts_gitee.sh` | 从 Gitee 的 `rmbbiji/short_cuts` 更新仓库，适合 GitHub 的 `rmbbiji` 别名不可用、但已在本机配置好 Gitee SSH 权限的场景。与 `update_short_cuts.sh` 的区别在于：① **探测方式**——用 `git ls-remote` 直接探测 Gitee 仓库本身（与 `git clone` 走同一条认证链路），不再用 `ssh -T` 测另一个平台；② **私钥显式指定**——自动探测 `~/.ssh/rmbbiji_gitee`、`~/.ssh/gitee_ed25519`、`~/.ssh/gitee`，也可用 `GITEE_SSH_KEY` 指定，用 `-i` 传给 ssh，从而绕开 `~/.ssh/config` 的 Host 别名问题；③ **多通道回退**——`gitee.com:22` 不通时自动改用 `ssh.gitee.com:443`，还可用 `GITEE_TOKEN` 环境变量走 HTTPS 私人令牌；④ **安全更新**——先克隆到临时目录、成功后再原子替换，`clone` 失败时保留本地版本并继续执行后续步骤，不会出现「旧目录已删、新目录又没下来」导致服务起不来的情况。其余步骤（清理 `~/logs`、备份并尽早恢复 Web 认证文件、装依赖、重启服务）与 GitHub 版一致。 |
@@ -31,10 +31,36 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/rmbbiji/rmbbiji-toolbox/
 
 ### 给当前服务器安装 rmbbiji 的 GitHub 公钥
 
-这个脚本需要在目标服务器上执行。它会拉取 `rmbbiji` 的 GitHub 公钥，只取 `ssh-rsa` 那一行，并写入当前用户的 `~/.ssh/authorized_keys`。
+这个脚本需要在目标服务器上执行（建议 root）。它会：
+
+1. 拉取 `rmbbiji` 的 GitHub 公钥，只取 `ssh-rsa` 那一行，写入当前用户的 `~/.ssh/authorized_keys`（幂等，不重复追加）；
+2. **检查并开启 sshd 的 `PubkeyAuthentication`** —— 这一步是关键。很多云镜像/加固脚本会把 `PubkeyAuthentication` 设成 `no`，此时认证阶段服务端只回 `password`，客户端根本不会尝试公钥，表现就是「公钥明明装上了，却始终要求输密码」。脚本会找出真正生效的配置位置（`sshd_config.d/*.conf` 覆盖项优先，否则改主配置），备份为 `*.bak.<时间戳>`，`sshd -t` 校验通过后 reload，校验失败自动回滚；
+3. 打印客户端侧的两个坑：私钥必须是新格式、以及怎么确认「真免密」。
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rmbbiji/rmbbiji-toolbox/main/install_rmbbiji_github_rsa_key.sh)"
+```
+
+确认密钥能登录后，可以一次把密码登录也关掉（**先验证再用，别先断开会话**）：
+
+```bash
+DISABLE_PASSWORD_AUTH=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rmbbiji/rmbbiji-toolbox/main/install_rmbbiji_github_rsa_key.sh)"
+```
+
+#### 客户端侧：私钥格式也会让免密失效
+
+旧式 PEM 私钥（`-----BEGIN RSA PRIVATE KEY-----`）在 OpenSSH 10+/OpenSSL 3.5 上会加载失败，日志里是 `identity file ... type -1` 和 `no pubkey loaded`，但 `ssh-keygen -y` 却能正常导出公钥，很容易误判成服务端问题。转成新格式即可（密钥材料不变，指纹不变）：
+
+```bash
+cp ~/.ssh/default ~/.ssh/default.pem.bak
+ssh-keygen -p -N "" -P "" -f ~/.ssh/default        # PEM -> BEGIN OPENSSH PRIVATE KEY
+ssh-keygen -y -f ~/.ssh/default > ~/.ssh/default.pub
+```
+
+验证是否真的走公钥（而不是悄悄退回密码）：
+
+```bash
+ssh -o PreferredAuthentications=publickey <host> true
 ```
 
 ### 更新 short_cuts
