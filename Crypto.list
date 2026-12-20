@@ -140,7 +140,7 @@ DOMAIN-KEYWORD,hbabit
 DOMAIN-KEYWORD,huobiops
 DOMAIN-KEYWORD,huobito
 #Hyperliquid
-DOMAIN-KEYWORD,hyperliquid
+DOMAIN-SUFFIX,hyperliquid.xyz
 #Kucoin
 DOMAIN-KEYWORD,kucoin
 DOMAIN-KEYWORD,kuweb3
